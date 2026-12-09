@@ -6,6 +6,13 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+## [0.1.3] - 2026-12-09
+
+### Security
+- The loopback exemption of the plain-http check matched any host name starting with `127.` (`127.example.com`),
+  so `QBIT_REQUIRE_HTTPS=1` let a password go to such a host over http. Only real `127.x.y.z` addresses,
+  `localhost` and `::1` count as loopback now.
+
 ## [0.1.2] - 2026-12-09
 
 ### Security

@@ -176,6 +176,10 @@ for u in "http://localhost:8080" "http://127.0.0.1:8080" "http://[::1]:8080" "HT
 done
 send_with "http://user@localhost.evil.example:8080"
 check "lookalike host still warns"        'grep -qi "warning" "$T/err"'
+for u in "http://127.example.com:8080" "http://127.0.0.1.example.com:8080"; do   # 2026-12-09 audit: "127.*" glob
+  send_with "$u" 'QBIT_REQUIRE_HTTPS=1'
+  check "name starting with 127 ($u): refused under QBIT_REQUIRE_HTTPS" '[ $rc -eq 1 ] && [ ! -s "$FAKE_LOG" ]'
+done
 sed -i '/^QBIT_USER=/d; /^QBIT_PASS=/d' "$XDG_CONFIG_HOME/qbit-send.conf"
 send_with "http://192.0.2.10:8080" 'QBIT_REQUIRE_HTTPS=1'
 check "no password: http is fine"         '[ $rc -eq 0 ] && [ ! -s "$T/err" ]'
