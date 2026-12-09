@@ -6,7 +6,7 @@ pick **Send to qBittorrent**. One small bash script, using only curl and systemd
 
 ```
 $ qbit-send --install
-Installed. .torrent files saved to /home/alice/Downloads now go to http://192.0.2.10:8080 by themselves.
+Installed. .torrent files saved to /home/alice/Downloads now go to https://qbit.example.com by themselves.
 Right-click a .torrent in Dolphin (or Files > Scripts) for "Send to qBittorrent".
 ```
 
@@ -31,7 +31,7 @@ without installing a desktop torrent client or a browser extension.
 ## Requirements
 
 - bash, curl, systemd (user session); `flock` from util-linux (on every systemd system) keeps runs from overlapping
-- qBittorrent 4.1 or newer with the Web UI on
+- qBittorrent 4.1 or newer with the Web UI on (5.2 and later included: their new login reply is understood)
 - Optional: `notify-send` (libnotify) for pop-ups
 
 ## Install
@@ -60,7 +60,7 @@ Run `--install` again after moving the script or changing `WATCH_DIR`.
 
 | Setting | Default | Meaning |
 |---|---|---|
-| `QBIT_URL` | `http://localhost:8080` | qBittorrent Web UI address. |
+| `QBIT_URL` | `http://localhost:8080` | qBittorrent Web UI address. Use `https://` when a password is set and qBittorrent is on another machine. |
 | `QBIT_USER` | empty | Web UI username. Empty = no login (see below). |
 | `QBIT_PASS` | empty | Web UI password. Sent over stdin, never on a command line. |
 | `WATCH_DIR` | `~/Downloads` | Folder `--install` watches. |
@@ -69,12 +69,17 @@ Run `--install` again after moving the script or changing `WATCH_DIR`.
 | `NOTIFY` | `yes` | Desktop pop-up after each batch. |
 | `QBIT_CATEGORY` | empty | qBittorrent category for added torrents. Empty = none. |
 | `QBIT_TIMEOUT` | `120` | Seconds to wait for qBittorrent's answer per file. |
+| `QBIT_REQUIRE_HTTPS` | empty | `1` = refuse to log in over plain `http://` to another machine (nothing is sent). Empty = only a warning. |
 
 **No login needed on a home network:** in qBittorrent, Options > Web UI > tick "Bypass
 authentication for clients in whitelisted IP subnets" and add your network (for example
 `192.0.2.0/24`). Then leave `QBIT_USER` empty and no password is stored anywhere.
 
-If you do set a password, keep the file private: `chmod 600 ~/.config/qbit-send.conf`.
+If you do set a password, keep the file private: `chmod 600 ~/.config/qbit-send.conf`, and use an
+`https://` address (qBittorrent's own HTTPS option, or a reverse proxy with a certificate): over plain
+`http://` the password and the session cookie cross the network unencrypted. qbit-send warns when a
+password is set and `QBIT_URL` is plain http to another machine (not `localhost`); set
+`QBIT_REQUIRE_HTTPS=1` to refuse instead.
 
 ## Troubleshooting
 

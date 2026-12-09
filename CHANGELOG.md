@@ -6,6 +6,22 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+## [0.1.2] - 2026-12-09
+
+### Security
+- **Password over plain http (medium):** the example settings used an `http://` address, and the login sends the
+  Web UI password and then the session cookie to it, readable by anyone on the network path. The example and README
+  now use `https://`. When a password is set and `QBIT_URL` is plain http to another machine (not localhost /
+  127.x / ::1), qbit-send prints and logs a warning; existing http setups keep working. New setting
+  `QBIT_REQUIRE_HTTPS=1` refuses instead (nothing sent, files stay). Found by a Codex read-only audit; tests added
+  first and failed before the fix.
+
+### Fixed
+- **Login with qBittorrent 5.2 and later never worked:** since 5.2 a good login is answered with HTTP 204 and no body
+  (a bad one with 401) instead of `Ok.`, so qbit-send reported "login FAILED" and sent nothing whenever `QBIT_USER`
+  was set. Both answers are now understood. Adding torrents was not affected (5.2+ answers JSON, which was
+  already handled).
+
 ## [0.1.1] - 2026-11-25
 
 ### Fixed

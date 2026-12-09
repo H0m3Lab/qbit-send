@@ -9,15 +9,23 @@ ok()  { pass=$((pass+1)); echo "ok   $1"; }
 bad() { fail=$((fail+1)); echo "FAIL $1"; }
 check() { if eval "$2"; then ok "$1"; else bad "$1"; fi; }
 
-# stub curl: behaviour picked by $FAKE (sent | ok | conflict | invalid | down | forbidden | login-bad | slow)
+# stub curl: behaviour picked by $FAKE (sent | ok | conflict | invalid | down | forbidden | login-bad | login-204 |
+# login-401 | slow)
 mkdir -p "$T/bin"
 cat > "$T/bin/curl" <<'EOF'
 #!/bin/bash
 echo "$*" >> "$FAKE_LOG"
 if [[ "$*" == *auth/login* ]]; then
   pw=$(cat); echo "login-pw=$pw" >> "$FAKE_LOG"
-  [ "$FAKE" = login-bad ] && { printf 'Fails.'; exit 0; }
-  printf 'Ok.'; exit 0
+  # qBittorrent < 5.2: 200 "Ok." / 200 "Fails."; 5.2 and later: 204 with no body / 401
+  case $FAKE in
+    login-bad) body='Fails.' code=200 ;;
+    login-204) body='' code=204 ;;
+    login-401) body='Unauthorized' code=401 ;;
+    *)         body='Ok.' code=200 ;;
+  esac
+  printf '%s' "$body"; [[ "$*" == *'%{http_code}'* ]] && printf '\n%s' "$code"
+  exit 0
 fi
 # like real curl: the upload file must be readable via the quoted torrents=@"..." form field
 for a in "$@"; do
@@ -31,7 +39,7 @@ done
 sleep "${FAKE_DELAY:-0}"
 case $FAKE in
   slow)      printf '\n000'; exit 28 ;;
-  sent)      printf '{"success_count":1,"failure_count":0}\n200' ;;
+  sent|login-204) printf '{"success_count":1,"failure_count":0}\n200' ;;
   ok)        printf 'Ok.\n200' ;;
   conflict)  printf 'Conflict\n409' ;;
   invalid)   printf "Error: 'x' is not a valid torrent file.\n415" ;;
@@ -140,6 +148,37 @@ check "category sent when set"          'grep "torrents/add" "$FAKE_LOG" | grep 
 check "timeout setting used"            'grep "torrents/add" "$FAKE_LOG" | grep -q -- "-m 45"'
 touch "$HOME/Torrents/i.torrent"; run login-bad; rc=$?
 check "bad login: nothing sent, exit 1" '[ -f "$HOME/Torrents/i.torrent" ] && [ $rc -eq 1 ] && ! grep -q torrents/add "$FAKE_LOG"'
+# qBittorrent 5.2+ answers a good login with 204 and no body, a bad one with 401
+run login-401; rc=$?
+check "5.2+ bad login (401): nothing sent" '[ -f "$HOME/Torrents/i.torrent" ] && [ $rc -eq 1 ] && ! grep -q torrents/add "$FAKE_LOG"'
+run login-204; rc=$?
+check "5.2+ good login (204, no body) sends" '[ -f "$HOME/Torrents/sent-torrents/i.torrent" ] && [ $rc -eq 0 ]'
+
+# --- plain http with a password: warning, or refusal with QBIT_REQUIRE_HTTPS=1 ---
+LOGF="$XDG_STATE_HOME/qbit-send.log"
+# send_with URL [extra conf line]: one file, stderr kept in $T/err, exit code in rc
+send_with() {
+  sed -i "s|^QBIT_URL=.*|QBIT_URL=\"$1\"|; /^QBIT_REQUIRE_HTTPS=/d" "$XDG_CONFIG_HOME/qbit-send.conf"
+  [ -n "${2:-}" ] && echo "$2" >> "$XDG_CONFIG_HOME/qbit-send.conf"
+  touch "$HOME/Torrents/w.torrent"; : > "$LOGF"; : > "$FAKE_LOG"
+  FAKE=sent bash "$Q" >/dev/null 2>"$T/err"; rc=$?
+}
+send_with "http://192.0.2.10:8080"
+check "http + password to a remote host: warns" 'grep -qi "warning.*plain http" "$T/err" && grep -qi "warning.*plain http" "$LOGF"'
+check "http + password: still sends (no break)" '[ $rc -eq 0 ] && [ -f "$HOME/Torrents/sent-torrents/w.torrent" ]'
+send_with "http://192.0.2.10:8080" 'QBIT_REQUIRE_HTTPS=1'
+check "QBIT_REQUIRE_HTTPS=1: refuses, no login" '[ $rc -eq 1 ] && [ -f "$HOME/Torrents/w.torrent" ] && [ ! -s "$FAKE_LOG" ] && grep -q "QBIT_REQUIRE_HTTPS" "$T/err"'
+send_with "https://qbit.example.com" 'QBIT_REQUIRE_HTTPS=1'
+check "https: no warning, sends"          '[ $rc -eq 0 ] && [ ! -s "$T/err" ] && [ -f "$HOME/Torrents/sent-torrents/w.torrent" ]'
+for u in "http://localhost:8080" "http://127.0.0.1:8080" "http://[::1]:8080" "HTTP://LocalHost"; do
+  send_with "$u" 'QBIT_REQUIRE_HTTPS=1'
+  check "loopback $u: no warning, sends"  '[ $rc -eq 0 ] && [ ! -s "$T/err" ]'
+done
+send_with "http://user@localhost.evil.example:8080"
+check "lookalike host still warns"        'grep -qi "warning" "$T/err"'
+sed -i '/^QBIT_USER=/d; /^QBIT_PASS=/d' "$XDG_CONFIG_HOME/qbit-send.conf"
+send_with "http://192.0.2.10:8080" 'QBIT_REQUIRE_HTTPS=1'
+check "no password: http is fine"         '[ $rc -eq 0 ] && [ ! -s "$T/err" ]'
 rm -f "$XDG_CONFIG_HOME/qbit-send.conf"
 
 # --- install / uninstall ---

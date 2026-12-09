@@ -1,8 +1,9 @@
 # qbit-send settings. Copy to ~/.config/qbit-send.conf and edit.
 # Keep it private (chmod 600) if you put a password in it.
 
-# qBittorrent Web UI address
-QBIT_URL="http://192.0.2.10:8080"
+# qBittorrent Web UI address. Use https when you set a password below: over plain http the password and
+# the session cookie cross the network unencrypted (qbit-send warns about that).
+QBIT_URL="https://qbit.example.com"
 
 # Web UI login. Leave empty if qBittorrent lets your network in without one
 # (Options > Web UI > "Bypass authentication for clients in whitelisted IP subnets").
@@ -24,3 +25,6 @@ QBIT_CATEGORY=""
 
 # Seconds to wait for qBittorrent's answer per file
 QBIT_TIMEOUT=120
+
+# 1 = refuse to log in over plain http to another machine (nothing is sent); empty = only a warning
+QBIT_REQUIRE_HTTPS=""

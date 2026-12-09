@@ -6,7 +6,7 @@
 #   qbit-send --uninstall        undo --install
 # Settings: ~/.config/qbit-send.conf (see qbit-send.conf.example). https://github.com/H0m3Lab/qbit-send
 set -o pipefail
-VERSION="0.1.1"
+VERSION="0.1.2"
 
 CONF=${QBIT_SEND_CONF:-${XDG_CONFIG_HOME:-$HOME/.config}/qbit-send.conf}
 QBIT_URL="http://localhost:8080"
@@ -18,6 +18,7 @@ FAILED_DIR=""
 NOTIFY="yes"
 QBIT_CATEGORY=""
 QBIT_TIMEOUT=120
+QBIT_REQUIRE_HTTPS=""
 # shellcheck source=/dev/null
 [ -r "$CONF" ] && . "$CONF"
 QBIT_URL=${QBIT_URL%/}
@@ -60,14 +61,40 @@ JAR=""
 cleanup() { [ -n "$JAR" ] && rm -f "$JAR"; }
 trap cleanup EXIT
 
+# --- plain http check ---
+# Over plain http the password and the session cookie cross the network readable by anyone on the path.
+# Only matters when we log in, and not for this machine itself (localhost, 127.x, ::1).
+# Returns 1 (refuse) only when QBIT_REQUIRE_HTTPS=1; otherwise a warning, so existing http setups keep working.
+check_https() {
+  [ -n "$QBIT_USER$QBIT_PASS" ] || return 0
+  local url=${QBIT_URL,,} host
+  case $url in http://*) ;; *) return 0 ;; esac
+  host=${url#http://}; host=${host%%[/?#]*}; host=${host##*@}      # drop path and any user@ part
+  case $host in \[*) host=${host%%]*}; host=${host#[} ;; *) host=${host%%:*} ;; esac   # drop port, IPv6 brackets
+  case $host in localhost|127.*|::1) return 0 ;; esac
+  if [ "$QBIT_REQUIRE_HTTPS" = 1 ]; then
+    echo "qbit-send: QBIT_REQUIRE_HTTPS=1 and QBIT_URL is plain http ($QBIT_URL); not logging in, nothing sent" >&2
+    log "REFUSED: QBIT_REQUIRE_HTTPS=1 and QBIT_URL is plain http ($QBIT_URL); nothing sent"
+    return 1
+  fi
+  echo "qbit-send: WARNING: QBIT_URL is plain http ($QBIT_URL): the Web UI password and session cookie travel unencrypted. Use https (set QBIT_REQUIRE_HTTPS=1 to refuse http)." >&2
+  log "WARNING: QBIT_URL is plain http ($QBIT_URL): password and session cookie travel unencrypted; use https"
+}
+
 # log in once if a username is set; the password goes over stdin, never on a command line
+# Success is 200 "Ok." (qBittorrent before 5.2) or 2xx with no body (5.2 and later: 204); a bad login is
+# 200 "Fails." (before 5.2) or 401 (5.2 and later).
 login() {
   [ -n "$QBIT_USER" ] || return 0
   JAR=$(mktemp) || return 1
-  local out
-  out=$(printf '%s' "$QBIT_PASS" | curl -s -m 15 -c "$JAR" --data-urlencode "username=$QBIT_USER" \
-        --data-urlencode "password@-" "$QBIT_URL/api/v2/auth/login")
-  [ "$out" = "Ok." ]
+  local out code
+  out=$(printf '%s' "$QBIT_PASS" | curl -s -m 15 -c "$JAR" -w '\n%{http_code}' --data-urlencode "username=$QBIT_USER" \
+        --data-urlencode "password@-" "$QBIT_URL/api/v2/auth/login") || return 1
+  code=${out##*$'\n'}; out=${out%$'\n'*}; [ "$out" = "$code" ] && out=""
+  case $code in
+    2??) [ "$out" = "Ok." ] || [ -z "$out" ] ;;
+    *)   return 1 ;;
+  esac
 }
 
 # curl -F splits on , and ; unless the file name is quoted (quote and backslash escaped)
@@ -100,6 +127,7 @@ do_send() {
     flock -w $((QBIT_TIMEOUT + 60)) 9 || { say "another qbit-send is still running; try again later"; return 1; }
   fi
 
+  check_https || { notify "qBittorrent address is plain http and QBIT_REQUIRE_HTTPS=1, nothing sent (see $LOG)"; return 1; }
   if ! login; then
     say "qBittorrent login FAILED at $QBIT_URL (check QBIT_USER/QBIT_PASS in $CONF); nothing sent"
     notify "Login to qBittorrent failed, nothing sent (see $LOG)"; return 1
