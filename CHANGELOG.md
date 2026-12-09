@@ -6,6 +6,21 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+## [0.2.1] - 2026-12-09
+
+### Security
+- A link in the watch folder (e.g. `x.torrent -> ~/.ssh/id_ed25519` from an unpacked archive) was followed and the
+  file it points to uploaded. Links are now skipped.
+- A `user:password@` part in `QBIT_URL` ended up in the log and on curl's command line; such a URL is now refused
+  (use `QBIT_USER`/`QBIT_PASS`).
+- Control characters in server replies and file names (terminal escape codes, fake log lines) are removed before
+  printing or logging.
+- The Nautilus script treated selected file names as patterns (`*.torrent` could expand to other files).
+
+### Fixed
+- A second file with the same name replaced the first in `sent-torrents`/`failed-torrents`; it is now kept as
+  `name (2).torrent` (never delete a .torrent). (Claude weekly audit 2026-12-09.)
+
 ## [0.2.0] - 2026-12-09
 
 ### Breaking

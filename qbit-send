@@ -6,7 +6,7 @@
 #   qbit-send --uninstall        undo --install
 # Settings: ~/.config/qbit-send.conf (see qbit-send.conf.example). https://github.com/H0m3Lab/qbit-send
 set -o pipefail
-VERSION="0.2.0"
+VERSION="0.2.1"
 
 CONF=${QBIT_SEND_CONF:-${XDG_CONFIG_HOME:-$HOME/.config}/qbit-send.conf}
 QBIT_URL="http://localhost:8080"
@@ -31,8 +31,21 @@ UNIT_DIR=${QBIT_SEND_UNIT_DIR:-${XDG_CONFIG_HOME:-$HOME/.config}/systemd/user}
 DATA_DIR=${XDG_DATA_HOME:-$HOME/.local/share}
 SETTLE=${QBIT_SEND_SETTLE:-1}
 
-log() { mkdir -p "$(dirname "$LOG")"; echo "$(date '+%F %T') $*" >> "$LOG"; }
-say() { [ -t 1 ] && echo "$*"; log "$*"; }
+# server replies and file names come from outside: control characters (terminal escape codes, fake log lines) are
+# removed before anything is printed or logged (Claude audit 2026-12-09)
+clean() { printf '%s' "$*" | tr -d '\000-\037\177'; }
+log() { mkdir -p "$(dirname "$LOG")"; echo "$(date '+%F %T') $(clean "$*")" >> "$LOG"; }
+say() { [ -t 1 ] && clean "$*" && echo; log "$*"; }
+
+# park FILE DIR: move FILE into DIR without replacing a file of the same name there (never delete a .torrent):
+# a second "x.torrent" becomes "x (2).torrent"
+park() {
+  local f=$1 dir=$2 name base ext n=2 dest
+  mkdir -p "$dir"; name=$(basename "$f"); dest="$dir/$name"
+  base=${name%.*}; ext=${name##*.}; [ "$base" = "$name" ] && ext="" || ext=".$ext"
+  while [ -e "$dest" ] || [ -L "$dest" ]; do dest="$dir/$base ($n)$ext"; n=$((n+1)); done
+  mv -n -- "$f" "$dest"
+}
 
 notify() {
   [ "$NOTIFY" = yes ] && command -v notify-send >/dev/null && notify-send "qBittorrent" "$1" 2>/dev/null
@@ -129,6 +142,11 @@ do_send() {
     flock -w $((QBIT_TIMEOUT + 60)) 9 || { say "another qbit-send is still running; try again later"; return 1; }
   fi
 
+  # a user:password@ part in QBIT_URL would end up in the log and on curl's command line
+  if [[ ${QBIT_URL#*://} == *@* ]] && [[ ${QBIT_URL#*://} != */*@* ]]; then
+    say "QBIT_URL contains a user name or password (user@host); put them in QBIT_USER/QBIT_PASS instead. Nothing sent."
+    notify "QBIT_URL contains a login, nothing sent (see $LOG)"; return 1
+  fi
   check_https || { notify "qBittorrent address is plain http with a password, nothing sent: use https or QBIT_ALLOW_HTTP=1 (see $LOG)"; return 1; }
   if ! login; then
     say "qBittorrent login FAILED at $QBIT_URL (check QBIT_USER/QBIT_PASS in $CONF); nothing sent"
@@ -136,6 +154,8 @@ do_send() {
   fi
   for f in "${files[@]}"; do
     [ -f "$f" ] || continue   # also: a run that waited for the lock skips what the other run sent
+    # a link could point anywhere (an unpacked archive with x.torrent -> ~/.ssh/id_ed25519): never sent
+    if [ -L "$f" ]; then log "skip (a link, not a file): $f"; continue; fi
     if ! is_torrent "$f"; then log "skip (not a .torrent): $f"; continue; fi
     sleep "$SETTLE"   # let the browser finish writing the file
     out=$(upload "$f"); rc=$?
@@ -143,9 +163,9 @@ do_send() {
     result=$(classify "$reply" "$code" "$rc")
     case $result in
       sent)
-        mkdir -p "$SENT_DIR"; mv -f "$f" "$SENT_DIR/"; say "sent: $(basename "$f")"; sent=$((sent+1)) ;;
+        park "$f" "$SENT_DIR"; say "sent: $(basename "$f")"; sent=$((sent+1)) ;;
       already)
-        mkdir -p "$SENT_DIR"; mv -f "$f" "$SENT_DIR/"; say "already in qBittorrent: $(basename "$f")"; sent=$((sent+1)) ;;
+        park "$f" "$SENT_DIR"; say "already in qBittorrent: $(basename "$f")"; sent=$((sent+1)) ;;
       unreadable)
         # leave it: the browser may still be writing it, or permissions need fixing
         say "could not read $(basename "$f"), left in place"; failed=$((failed+1)) ;;
@@ -158,8 +178,8 @@ do_send() {
         notify "qBittorrent is $result, $(basename "$f") was not sent (see $LOG)"; return 1 ;;
       *)
         # invalid file, or already in qBittorrent ("Conflict"): park it so it is not retried forever
-        mkdir -p "$FAILED_DIR"; mv -f "$f" "$FAILED_DIR/"
-        say "FAILED (${reply:-HTTP $code}): $(basename "$f") -> $FAILED_DIR"; failed=$((failed+1)) ;;
+        park "$f" "$FAILED_DIR"
+        say "FAILED ($(clean "${reply:-HTTP $code}" | head -c 300)): $(basename "$f") -> $FAILED_DIR"; failed=$((failed+1)) ;;
     esac
   done
   if [ $((sent+failed)) -gt 0 ]; then
@@ -216,7 +236,7 @@ EOF
   cat > "$DATA_DIR/nautilus/scripts/Send to qBittorrent" <<EOF
 #!/bin/bash
 # Created by qbit-send
-IFS=\$'\n'; exec "$self" \$NAUTILUS_SCRIPT_SELECTED_FILE_PATHS
+set -f; IFS=\$'\n'; exec "$self" \$NAUTILUS_SCRIPT_SELECTED_FILE_PATHS   # set -f: names are never patterns
 EOF
   chmod 755 "$DATA_DIR/nautilus/scripts/Send to qBittorrent"
   systemctl --user daemon-reload && systemctl --user enable --now qbit-send.path >/dev/null 2>&1 \

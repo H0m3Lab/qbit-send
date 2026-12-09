@@ -42,7 +42,8 @@ case $FAKE in
   sent|login-204) printf '{"success_count":1,"failure_count":0}\n200' ;;
   ok)        printf 'Ok.\n200' ;;
   conflict)  printf 'Conflict\n409' ;;
-  invalid)   printf "Error: 'x' is not a valid torrent file.\n415" ;;
+  invalid)   if [ -n "${FAKE_REPLY_ESC:-}" ]; then printf 'Error \033[2J\033]0;pwned\007 fake\n415'
+             else printf "Error: 'x' is not a valid torrent file.\n415"; fi ;;
   forbidden) printf 'Forbidden\n403' ;;
   down)      printf '\n000'; exit 7 ;;
 esac
@@ -122,6 +123,20 @@ if command -v flock >/dev/null; then
   check "two runs at once send each file once" '[ "$(grep -c "torrents/add" "$FAKE_LOG")" -eq 3 ] && [ -f "$T/race/sent-torrents/r3.torrent" ]'
 fi
 
+# --- Claude audit 2026-12-09 ---
+echo "PRIVATE KEY" > "$T/secret"; ln -s "$T/secret" "$D/link.torrent"
+run sent
+check "a link is never sent"            '! grep -q "link.torrent" "$FAKE_LOG" && [ -L "$D/link.torrent" ]'
+rm -f "$D/link.torrent"
+touch "$D/dup.torrent"; run sent; touch "$D/dup.torrent"; run sent
+check "same name twice: both kept"      '[ -f "$D/sent-torrents/dup.torrent" ] && [ -f "$D/sent-torrents/dup (2).torrent" ]'
+touch "$D/esc.torrent"; FAKE=invalid FAKE_REPLY_ESC=1 run invalid
+check "control characters never reach the log" '! grep -q $'"'"'\e'"'"' "$XDG_STATE_HOME/qbit-send.log"'
+mkdir -p "$XDG_CONFIG_HOME"; printf 'QBIT_URL="https://u:SECRETPW@qbit.example.com"\n' > "$XDG_CONFIG_HOME/qbit-send.conf"
+touch "$D/ui.torrent"; run sent; rc=$?
+check "login inside QBIT_URL: refused, not logged" '[ $rc -eq 1 ] && [ -f "$D/ui.torrent" ] && ! grep -q SECRETPW "$FAKE_LOG" "$XDG_STATE_HOME/qbit-send.log"'
+rm -f "$XDG_CONFIG_HOME/qbit-send.conf"
+
 run sent   # sends the e.torrent left over from the "down" test
 run sent
 check "nothing to do: no calls"         '[ ! -s "$FAKE_LOG" ]'
@@ -195,6 +210,7 @@ check "Dolphin action executable"       '[ -x "$XDG_DATA_HOME/kio/servicemenus/q
 check "Dolphin action for torrents"     'grep -q "MimeType=application/x-bittorrent;" "$XDG_DATA_HOME/kio/servicemenus/qbit-send.desktop"'
 check "Nautilus script executable"      '[ -x "$XDG_DATA_HOME/nautilus/scripts/Send to qBittorrent" ]'
 bash -n "$XDG_DATA_HOME/nautilus/scripts/Send to qBittorrent" && ok "Nautilus script syntax" || bad "Nautilus script syntax"
+check "Nautilus script: names are not patterns" 'grep -q "^set -f;" "$XDG_DATA_HOME/nautilus/scripts/Send to qBittorrent"'
 run sent --uninstall
 check "uninstall removes everything"    '[ ! -e "$U/qbit-send.path" ] && [ ! -e "$U/qbit-send.service" ] && [ ! -e "$XDG_DATA_HOME/kio/servicemenus/qbit-send.desktop" ] && [ ! -e "$XDG_DATA_HOME/nautilus/scripts/Send to qBittorrent" ]'
 check "--version"                       '[ "$(bash "$Q" --version)" = "qbit-send $(sed -n "s/^VERSION=\"\(.*\)\"/\1/p" "$Q")" ]'
