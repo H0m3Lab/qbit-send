@@ -129,7 +129,7 @@ check "nothing to do: no calls"         '[ ! -s "$FAKE_LOG" ]'
 # --- settings file + login ---
 mkdir -p "$XDG_CONFIG_HOME"
 cat > "$XDG_CONFIG_HOME/qbit-send.conf" <<'EOF'
-QBIT_URL="http://192.0.2.10:8080/"
+QBIT_URL="https://qbit.example.com:8080/"
 QBIT_USER="alice"
 QBIT_PASS="s3cret pass"
 WATCH_DIR="$HOME/Torrents"
@@ -139,7 +139,7 @@ QBIT_TIMEOUT=45
 EOF
 mkdir -p "$HOME/Torrents"; touch "$HOME/Torrents/h.torrent"
 run sent
-check "custom URL, trailing / dropped"  'grep -q "http://192.0.2.10:8080/api/v2/torrents/add" "$FAKE_LOG"'
+check "custom URL, trailing / dropped"  'grep -q "https://qbit.example.com:8080/api/v2/torrents/add" "$FAKE_LOG"'
 check "custom watch folder"             '[ -f "$HOME/Torrents/sent-torrents/h.torrent" ]'
 check "logs in first"                   'grep -q "auth/login" "$FAKE_LOG"'
 check "password via stdin only"         'grep -q "login-pw=s3cret pass" "$FAKE_LOG" && ! grep -v "^login-pw" "$FAKE_LOG" | grep -q s3cret'
@@ -154,34 +154,34 @@ check "5.2+ bad login (401): nothing sent" '[ -f "$HOME/Torrents/i.torrent" ] &&
 run login-204; rc=$?
 check "5.2+ good login (204, no body) sends" '[ -f "$HOME/Torrents/sent-torrents/i.torrent" ] && [ $rc -eq 0 ]'
 
-# --- plain http with a password: warning, or refusal with QBIT_REQUIRE_HTTPS=1 ---
+# --- plain http with a password: refused by default (0.2.0), a warning only with QBIT_ALLOW_HTTP=1 ---
 LOGF="$XDG_STATE_HOME/qbit-send.log"
 # send_with URL [extra conf line]: one file, stderr kept in $T/err, exit code in rc
 send_with() {
-  sed -i "s|^QBIT_URL=.*|QBIT_URL=\"$1\"|; /^QBIT_REQUIRE_HTTPS=/d" "$XDG_CONFIG_HOME/qbit-send.conf"
+  sed -i "s|^QBIT_URL=.*|QBIT_URL=\"$1\"|; /^QBIT_REQUIRE_HTTPS=/d; /^QBIT_ALLOW_HTTP=/d" "$XDG_CONFIG_HOME/qbit-send.conf"
   [ -n "${2:-}" ] && echo "$2" >> "$XDG_CONFIG_HOME/qbit-send.conf"
   touch "$HOME/Torrents/w.torrent"; : > "$LOGF"; : > "$FAKE_LOG"
   FAKE=sent bash "$Q" >/dev/null 2>"$T/err"; rc=$?
 }
 send_with "http://192.0.2.10:8080"
-check "http + password to a remote host: warns" 'grep -qi "warning.*plain http" "$T/err" && grep -qi "warning.*plain http" "$LOGF"'
-check "http + password: still sends (no break)" '[ $rc -eq 0 ] && [ -f "$HOME/Torrents/sent-torrents/w.torrent" ]'
-send_with "http://192.0.2.10:8080" 'QBIT_REQUIRE_HTTPS=1'
-check "QBIT_REQUIRE_HTTPS=1: refuses, no login" '[ $rc -eq 1 ] && [ -f "$HOME/Torrents/w.torrent" ] && [ ! -s "$FAKE_LOG" ] && grep -q "QBIT_REQUIRE_HTTPS" "$T/err"'
-send_with "https://qbit.example.com" 'QBIT_REQUIRE_HTTPS=1'
+check "http + password to a remote host: refused by default, no login" '[ $rc -eq 1 ] && [ -f "$HOME/Torrents/w.torrent" ] && [ ! -s "$FAKE_LOG" ] && grep -q "QBIT_ALLOW_HTTP" "$T/err" && grep -q "REFUSED" "$LOGF"'
+send_with "http://192.0.2.10:8080" 'QBIT_ALLOW_HTTP=1'
+check "QBIT_ALLOW_HTTP=1: warns" 'grep -qi "warning.*plain http" "$T/err" && grep -qi "warning.*plain http" "$LOGF"'
+check "QBIT_ALLOW_HTTP=1: sends" '[ $rc -eq 0 ] && [ -f "$HOME/Torrents/sent-torrents/w.torrent" ]'
+send_with "https://qbit.example.com"
 check "https: no warning, sends"          '[ $rc -eq 0 ] && [ ! -s "$T/err" ] && [ -f "$HOME/Torrents/sent-torrents/w.torrent" ]'
 for u in "http://localhost:8080" "http://127.0.0.1:8080" "http://[::1]:8080" "HTTP://LocalHost"; do
-  send_with "$u" 'QBIT_REQUIRE_HTTPS=1'
+  send_with "$u"
   check "loopback $u: no warning, sends"  '[ $rc -eq 0 ] && [ ! -s "$T/err" ]'
 done
 send_with "http://user@localhost.evil.example:8080"
-check "lookalike host still warns"        'grep -qi "warning" "$T/err"'
+check "lookalike host refused"            '[ $rc -eq 1 ] && [ ! -s "$FAKE_LOG" ]'
 for u in "http://127.example.com:8080" "http://127.0.0.1.example.com:8080"; do   # 2026-12-09 audit: "127.*" glob
-  send_with "$u" 'QBIT_REQUIRE_HTTPS=1'
-  check "name starting with 127 ($u): refused under QBIT_REQUIRE_HTTPS" '[ $rc -eq 1 ] && [ ! -s "$FAKE_LOG" ]'
+  send_with "$u"
+  check "name starting with 127 ($u): refused" '[ $rc -eq 1 ] && [ ! -s "$FAKE_LOG" ]'
 done
 sed -i '/^QBIT_USER=/d; /^QBIT_PASS=/d' "$XDG_CONFIG_HOME/qbit-send.conf"
-send_with "http://192.0.2.10:8080" 'QBIT_REQUIRE_HTTPS=1'
+send_with "http://192.0.2.10:8080"
 check "no password: http is fine"         '[ $rc -eq 0 ] && [ ! -s "$T/err" ]'
 rm -f "$XDG_CONFIG_HOME/qbit-send.conf"
 

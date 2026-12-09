@@ -26,5 +26,6 @@ QBIT_CATEGORY=""
 # Seconds to wait for qBittorrent's answer per file
 QBIT_TIMEOUT=120
 
-# 1 = refuse to log in over plain http to another machine (nothing is sent); empty = only a warning
-QBIT_REQUIRE_HTTPS=""
+# With a password, a plain http:// QBIT_URL to another machine is refused (nothing is sent).
+# 1 = allow it anyway (the password then crosses the network unencrypted; a warning is logged)
+QBIT_ALLOW_HTTP=""

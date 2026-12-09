@@ -69,7 +69,7 @@ Run `--install` again after moving the script or changing `WATCH_DIR`.
 | `NOTIFY` | `yes` | Desktop pop-up after each batch. |
 | `QBIT_CATEGORY` | empty | qBittorrent category for added torrents. Empty = none. |
 | `QBIT_TIMEOUT` | `120` | Seconds to wait for qBittorrent's answer per file. |
-| `QBIT_REQUIRE_HTTPS` | empty | `1` = refuse to log in over plain `http://` to another machine (nothing is sent). Empty = only a warning. |
+| `QBIT_ALLOW_HTTP` | empty | With a password set, a plain `http://` `QBIT_URL` to another machine is refused (nothing is sent). `1` = allow it anyway, with a warning. (`QBIT_REQUIRE_HTTPS` from 0.1.x is no longer needed.) |
 
 **No login needed on a home network:** in qBittorrent, Options > Web UI > tick "Bypass
 authentication for clients in whitelisted IP subnets" and add your network (for example
@@ -77,9 +77,9 @@ authentication for clients in whitelisted IP subnets" and add your network (for 
 
 If you do set a password, keep the file private: `chmod 600 ~/.config/qbit-send.conf`, and use an
 `https://` address (qBittorrent's own HTTPS option, or a reverse proxy with a certificate): over plain
-`http://` the password and the session cookie cross the network unencrypted. qbit-send warns when a
-password is set and `QBIT_URL` is plain http to another machine (not `localhost`); set
-`QBIT_REQUIRE_HTTPS=1` to refuse instead.
+`http://` the password and the session cookie cross the network unencrypted. Since 0.2.0 qbit-send refuses
+to log in when a password is set and `QBIT_URL` is plain http to another machine (not `localhost`);
+`QBIT_ALLOW_HTTP=1` allows it with a warning.
 
 ## Troubleshooting
 

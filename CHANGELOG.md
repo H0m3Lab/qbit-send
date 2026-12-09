@@ -6,6 +6,18 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+## [0.2.0] - 2026-12-09
+
+### Breaking
+- With a password set, a plain `http://` `QBIT_URL` to another machine is now **refused** (nothing is sent; the
+  files stay where they are). Upgrade: use an `https://` address (qBittorrent's HTTPS option or a reverse proxy
+  with a certificate), or set `QBIT_ALLOW_HTTP=1` to keep sending over http with a warning.
+  `QBIT_REQUIRE_HTTPS` is no longer needed and is ignored.
+
+### Security
+- Passwords and session cookies no longer cross the network unencrypted by default (Claude weekly audit
+  2026-12-09).
+
 ## [0.1.3] - 2026-12-09
 
 ### Security

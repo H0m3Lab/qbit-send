@@ -6,7 +6,7 @@
 #   qbit-send --uninstall        undo --install
 # Settings: ~/.config/qbit-send.conf (see qbit-send.conf.example). https://github.com/H0m3Lab/qbit-send
 set -o pipefail
-VERSION="0.1.3"
+VERSION="0.2.0"
 
 CONF=${QBIT_SEND_CONF:-${XDG_CONFIG_HOME:-$HOME/.config}/qbit-send.conf}
 QBIT_URL="http://localhost:8080"
@@ -18,7 +18,8 @@ FAILED_DIR=""
 NOTIFY="yes"
 QBIT_CATEGORY=""
 QBIT_TIMEOUT=120
-QBIT_REQUIRE_HTTPS=""
+QBIT_ALLOW_HTTP=""
+# QBIT_REQUIRE_HTTPS (0.1.x) is ignored since 0.2.0: refusing http is the default
 # shellcheck source=/dev/null
 [ -r "$CONF" ] && . "$CONF"
 QBIT_URL=${QBIT_URL%/}
@@ -64,7 +65,7 @@ trap cleanup EXIT
 # --- plain http check ---
 # Over plain http the password and the session cookie cross the network readable by anyone on the path.
 # Only matters when we log in, and not for this machine itself (localhost, 127.x, ::1).
-# Returns 1 (refuse) only when QBIT_REQUIRE_HTTPS=1; otherwise a warning, so existing http setups keep working.
+# Since 0.2.0 it refuses (returns 1) unless QBIT_ALLOW_HTTP=1, which turns the refusal into a warning.
 check_https() {
   [ -n "$QBIT_USER$QBIT_PASS" ] || return 0
   local url=${QBIT_URL,,} host
@@ -73,12 +74,12 @@ check_https() {
   case $host in \[*) host=${host%%]*}; host=${host#[} ;; *) host=${host%%:*} ;; esac   # drop port, IPv6 brackets
   # loopback only: localhost, ::1 or a real 127.x.y.z address ("127.*" as a glob also matched 127.example.com)
   [[ $host == localhost || $host == ::1 || $host =~ ^127(\.[0-9]{1,3}){3}$ ]] && return 0
-  if [ "$QBIT_REQUIRE_HTTPS" = 1 ]; then
-    echo "qbit-send: QBIT_REQUIRE_HTTPS=1 and QBIT_URL is plain http ($QBIT_URL); not logging in, nothing sent" >&2
-    log "REFUSED: QBIT_REQUIRE_HTTPS=1 and QBIT_URL is plain http ($QBIT_URL); nothing sent"
+  if [ "$QBIT_ALLOW_HTTP" != 1 ]; then
+    echo "qbit-send: QBIT_URL is plain http ($QBIT_URL) and a password is set: not logging in, nothing sent. Use an https:// address, or set QBIT_ALLOW_HTTP=1 to send it over http anyway." >&2
+    log "REFUSED: QBIT_URL is plain http ($QBIT_URL) with a password; use https or QBIT_ALLOW_HTTP=1; nothing sent"
     return 1
   fi
-  echo "qbit-send: WARNING: QBIT_URL is plain http ($QBIT_URL): the Web UI password and session cookie travel unencrypted. Use https (set QBIT_REQUIRE_HTTPS=1 to refuse http)." >&2
+  echo "qbit-send: WARNING: QBIT_URL is plain http ($QBIT_URL): the Web UI password and session cookie travel unencrypted (QBIT_ALLOW_HTTP=1). Use https." >&2
   log "WARNING: QBIT_URL is plain http ($QBIT_URL): password and session cookie travel unencrypted; use https"
 }
 
@@ -128,7 +129,7 @@ do_send() {
     flock -w $((QBIT_TIMEOUT + 60)) 9 || { say "another qbit-send is still running; try again later"; return 1; }
   fi
 
-  check_https || { notify "qBittorrent address is plain http and QBIT_REQUIRE_HTTPS=1, nothing sent (see $LOG)"; return 1; }
+  check_https || { notify "qBittorrent address is plain http with a password, nothing sent: use https or QBIT_ALLOW_HTTP=1 (see $LOG)"; return 1; }
   if ! login; then
     say "qBittorrent login FAILED at $QBIT_URL (check QBIT_USER/QBIT_PASS in $CONF); nothing sent"
     notify "Login to qBittorrent failed, nothing sent (see $LOG)"; return 1

@@ -70,8 +70,8 @@ change one: update both, give it a safe default, and add a CHANGELOG line.
 ## Security
 
 - Never put the Web UI password on a command line (it is piped to curl's stdin) or in the log.
-- With a password set and a plain `http://` QBIT_URL to another machine, warn (`check_https`); `QBIT_REQUIRE_HTTPS=1`
-  refuses. Loopback is exempt. Do not turn the warning into a refusal by default (it would break existing setups).
+- With a password set and a plain `http://` QBIT_URL to another machine, refuse (`check_https`, since 0.2.0, owner
+  decision 2026-12-09); `QBIT_ALLOW_HTTP=1` turns it into a warning. Loopback (localhost, ::1, 127.x.y.z) is exempt.
 - Never hardcode private values (real IPs, host names, domains, keys, names). Use placeholders like
   `192.0.2.10` in code, tests and docs.
 
