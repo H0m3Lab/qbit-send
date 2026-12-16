@@ -1,3 +1,5 @@
+<p align="center"><img src="docs/logo.svg" alt="qbit-send logo" width="120"></p>
+
 # qbit-send
 
 Send `.torrent` files to qBittorrent on another machine, straight from your Linux desktop. Save a
