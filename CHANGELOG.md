@@ -6,6 +6,14 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+## [0.2.2] - 2026-12-22
+
+### Fixed
+- A server error, a redirect or a proxy's sign-in page no longer counts as a bad torrent: the file stays in the watch folder and
+  goes with the next run. Before, a proxy answering 502 moved good torrents to `failed-torrents`.
+- Naming a file that does not exist is reported as an error.
+- The folder watcher also works when the script's own path contains a `%`.
+
 ### Docs
 - Plain-English code comments, section by section (no code changes).
 
@@ -88,5 +96,11 @@ All notable changes to this project are documented here. The format follows
 - Files stay in place when qBittorrent is unreachable or refuses the login.
 - Settings file `~/.config/qbit-send.conf`, log `~/.local/state/qbit-send.log`, desktop pop-ups.
 
-[Unreleased]: https://github.com/H0m3Lab/qbit-send/compare/v0.1.0...HEAD
+[Unreleased]: https://github.com/H0m3Lab/qbit-send/compare/v0.2.2...HEAD
+[0.2.2]: https://github.com/H0m3Lab/qbit-send/compare/v0.2.1...v0.2.2
+[0.2.1]: https://github.com/H0m3Lab/qbit-send/compare/v0.2.0...v0.2.1
+[0.2.0]: https://github.com/H0m3Lab/qbit-send/compare/v0.1.3...v0.2.0
+[0.1.3]: https://github.com/H0m3Lab/qbit-send/compare/v0.1.2...v0.1.3
+[0.1.2]: https://github.com/H0m3Lab/qbit-send/compare/v0.1.1...v0.1.2
+[0.1.1]: https://github.com/H0m3Lab/qbit-send/compare/v0.1.0...v0.1.1
 [0.1.0]: https://github.com/H0m3Lab/qbit-send/releases/tag/v0.1.0

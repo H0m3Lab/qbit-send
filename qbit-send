@@ -14,7 +14,7 @@
 #              run as bash, so it must belong to you.
 # Exit code:   0 = all sent (or nothing to do), 1 = something was not sent, 2 = unknown option
 set -o pipefail
-VERSION="0.2.1"
+VERSION="0.2.2"
 
 # --- Settings: defaults first, then the settings file replaces them ---
 CONF=${QBIT_SEND_CONF:-${XDG_CONFIG_HOME:-$HOME/.config}/qbit-send.conf}
@@ -80,6 +80,11 @@ classify() {
   # qBittorrent 5.x answers with JSON ({"success_count":1,...}); older versions with "Ok."
   if [ "$reply" = "Ok." ] || printf '%s' "$reply" | grep -qE '"success_count": *[1-9]'; then
     echo sent; return; fi
+  # No verdict on this torrent: a server error (502 from a proxy while qBittorrent restarts), a redirect, a missing page, or
+  # a web page such as a proxy's sign-in form. The file stays where it is.
+  # Proven: tests/test.sh "classify proxy error", "classify redirect", "classify login page"
+  case $code in 5*|3*|404|407|408|429) echo unreachable; return ;; esac
+  case ${reply,,} in *"<html"*|*"<!doctype"*) echo unreachable; return ;; esac
   echo failed
 }
 
@@ -148,8 +153,8 @@ upload() {
 # Send the named files, or everything in the watch folder. Stops at the first timeout, unreachable server or refused
 # login, because the next file would fail the same way; the files stay where they are.
 do_send() {
-  local files=() f out rc reply code result sent=0 failed=0
-  if [ $# -gt 0 ]; then files=("$@")
+  local files=() f out rc reply code result sent=0 failed=0 named=0
+  if [ $# -gt 0 ]; then files=("$@"); named=1
   else shopt -s nullglob nocaseglob; files=("$WATCH_DIR"/*.torrent); shopt -u nullglob nocaseglob; fi
   [ ${#files[@]} -gt 0 ] || return 0
 
@@ -174,7 +179,11 @@ do_send() {
     notify "Login to qBittorrent failed, nothing sent (see $LOG)"; return 1
   fi
   for f in "${files[@]}"; do
-    [ -f "$f" ] || continue   # also: a run that waited for the lock skips what the other run sent
+    if [ ! -f "$f" ]; then
+      # normal when another run just sent it; worth saying when the user named the file
+      [ $named = 1 ] && [ ! -f "$SENT_DIR/$(basename "$f")" ] && { say "no such file: $f"; failed=$((failed+1)); }
+      continue
+    fi
     # a link could point anywhere (an unpacked archive with x.torrent -> ~/.ssh/id_ed25519): never sent
     # Proven: tests/test.sh "a link is never sent"
     if [ -L "$f" ]; then log "skip (a link, not a file): $f"; continue; fi
@@ -199,8 +208,7 @@ do_send() {
         say "qBittorrent $result at $QBIT_URL (HTTP $code); left in place: $(basename "$f")"
         notify "qBittorrent is $result, $(basename "$f") was not sent (see $LOG)"; return 1 ;;
       *)
-        # qBittorrent answered, but did not accept the file: park it so it is not retried forever. Every other HTTP
-        # error answer (a 502 from a proxy, for example) lands here too.
+        # qBittorrent answered, but did not accept the file: park it so it is not retried forever.
         park "$f" "$FAILED_DIR"
         say "FAILED ($(clean "${reply:-HTTP $code}" | head -c 300)): $(basename "$f") -> $FAILED_DIR"; failed=$((failed+1)) ;;
     esac
@@ -242,7 +250,7 @@ Description=Send new .torrent files to qBittorrent (qbit-send)
 
 [Service]
 Type=oneshot
-ExecStart="$self"
+ExecStart="$(unit_path "$self")"
 EOF
   # KDE Dolphin: right-click a .torrent > Send to qBittorrent (Plasma 6 wants it executable)
   cat > "$DATA_DIR/kio/servicemenus/qbit-send.desktop" <<EOF
