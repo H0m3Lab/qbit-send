@@ -46,6 +46,8 @@ case $FAKE in
              else printf "Error: 'x' is not a valid torrent file.\n415"; fi ;;
   forbidden) printf 'Forbidden\n403' ;;
   down)      printf '\n000'; exit 7 ;;
+  one-breaks) if [[ "$*" == *k1.torrent* ]]; then printf 'Internal Server Error\n500'; else printf 'Ok.\n200'; fi ;;
+  proxy)     printf '<html>Bad Gateway</html>\n502' ;;
 esac
 EOF
 cat > "$T/bin/systemctl" <<'EOF'
@@ -111,6 +113,14 @@ touch "$D/e.torrent"; run down; rc=$?
 check "server down: file stays put"     '[ -f "$D/e.torrent" ] && [ $rc -eq 1 ]'
 run forbidden
 check "403: file stays put"             '[ -f "$D/e.torrent" ]'
+
+run proxy; rc=$?
+check "502 from a proxy: file stays put" '[ -f "$D/e.torrent" ] && [ $rc -eq 1 ]'
+mkdir -p "$T/k"; touch "$T/k/k1.torrent" "$T/k/k2.torrent"
+run one-breaks "$T/k/k1.torrent" "$T/k/k2.torrent"; rc=$?
+check "a file that breaks the server does not hold up the next" '[ -f "$T/k/k1.torrent" ] && [ ! -f "$T/k/k2.torrent" ] && [ $rc -eq 1 ]'
+run sent "$D/sent-torrents/../a.torrent"; rc=$?
+check "a named file that is missing: exit 1" '[ $rc -eq 1 ]'
 
 mkdir -p "$T/other"; touch "$T/other/f.torrent" "$T/other/g.txt"
 run sent "$T/other/f.torrent" "$T/other/g.txt"

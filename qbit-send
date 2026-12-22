@@ -83,7 +83,10 @@ classify() {
   # No verdict on this torrent: a server error (502 from a proxy while qBittorrent restarts), a redirect, a missing page, or
   # a web page such as a proxy's sign-in form. The file stays where it is.
   # Proven: tests/test.sh "classify proxy error", "classify redirect", "classify login page"
-  case $code in 5*|3*|404|407|408|429) echo unreachable; return ;; esac
+  case $code in 502|503|504|3*|404|407|408|429) echo unreachable; return ;; esac
+  # qBittorrent itself failed on this one: it stays too, but must not hold up the files after it.
+  # Proven: tests/test.sh "a file that breaks the server does not hold up the next"
+  case $code in 5*) echo servererror; return ;; esac
   case ${reply,,} in *"<html"*|*"<!doctype"*) echo unreachable; return ;; esac
   echo failed
 }
@@ -153,8 +156,13 @@ upload() {
 # Send the named files, or everything in the watch folder. Stops at the first timeout, unreachable server or refused
 # login, because the next file would fail the same way; the files stay where they are.
 do_send() {
-  local files=() f out rc reply code result sent=0 failed=0 named=0
-  if [ $# -gt 0 ]; then files=("$@"); named=1
+  local files=() f out rc reply code result sent=0 failed=0
+  if [ $# -gt 0 ]; then
+    # checked now, before waiting for another run: that run may send (and move) a file that does exist
+    for f in "$@"; do
+      if [ -f "$f" ]; then files+=("$f"); else say "no such file: $f"; failed=$((failed+1)); fi
+    done
+    [ ${#files[@]} -gt 0 ] || return 1
   else shopt -s nullglob nocaseglob; files=("$WATCH_DIR"/*.torrent); shopt -u nullglob nocaseglob; fi
   [ ${#files[@]} -gt 0 ] || return 0
 
@@ -179,11 +187,7 @@ do_send() {
     notify "Login to qBittorrent failed, nothing sent (see $LOG)"; return 1
   fi
   for f in "${files[@]}"; do
-    if [ ! -f "$f" ]; then
-      # normal when another run just sent it; worth saying when the user named the file
-      [ $named = 1 ] && [ ! -f "$SENT_DIR/$(basename "$f")" ] && { say "no such file: $f"; failed=$((failed+1)); }
-      continue
-    fi
+    [ -f "$f" ] || continue   # a run that waited for the lock skips what the other run sent
     # a link could point anywhere (an unpacked archive with x.torrent -> ~/.ssh/id_ed25519): never sent
     # Proven: tests/test.sh "a link is never sent"
     if [ -L "$f" ]; then log "skip (a link, not a file): $f"; continue; fi
@@ -200,6 +204,8 @@ do_send() {
       unreadable)
         # leave it: the browser may still be writing it, or permissions need fixing
         say "could not read $(basename "$f"), left in place"; failed=$((failed+1)) ;;
+      servererror)
+        say "qBittorrent had an error (HTTP $code) with $(basename "$f"), left in place"; failed=$((failed+1)) ;;
       timeout)
         say "qBittorrent did not answer within ${QBIT_TIMEOUT}s at $QBIT_URL; left in place: $(basename "$f") (it may have been added; the next run checks)"
         notify "qBittorrent is busy, $(basename "$f") will be retried (see $LOG)"; return 1 ;;

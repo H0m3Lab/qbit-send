@@ -11,6 +11,7 @@ All notable changes to this project are documented here. The format follows
 ### Fixed
 - A server error, a redirect or a proxy's sign-in page no longer counts as a bad torrent: the file stays in the watch folder and
   goes with the next run. Before, a proxy answering 502 moved good torrents to `failed-torrents`.
+- A torrent that makes qBittorrent itself fail (HTTP 500) stays too, and the files after it are still sent.
 - Naming a file that does not exist is reported as an error.
 - The folder watcher also works when the script's own path contains a `%`.
 
