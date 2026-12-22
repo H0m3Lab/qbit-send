@@ -2,7 +2,7 @@
 # Keep it private (chmod 600) if you put a password in it.
 
 # qBittorrent Web UI address. Use https when you set a password below: over plain http the password and
-# the session cookie cross the network unencrypted (qbit-send warns about that).
+# the session cookie cross the network unencrypted (qbit-send refuses that, see QBIT_ALLOW_HTTP below).
 QBIT_URL="https://qbit.example.com"
 
 # Web UI login. Leave empty if qBittorrent lets your network in without one

@@ -5,9 +5,18 @@
 #   qbit-send --install          watch the folder automatically + add the right-click actions
 #   qbit-send --uninstall        undo --install
 # Settings: ~/.config/qbit-send.conf (see qbit-send.conf.example). https://github.com/H0m3Lab/qbit-send
+#
+# Started by:  a systemd user unit when the watch folder changes, a right-click action, or by hand
+# Writes:      moves .torrent files to SENT_DIR or FAILED_DIR (never deletes one), a log, a lock file; --install adds two
+#              systemd units and two right-click actions, --uninstall removes exactly those
+# Talks to:    qBittorrent's Web API at QBIT_URL, through curl
+# Untrusted:   file names in the watch folder (anything a browser saved) and the server's replies. The settings file is
+#              run as bash, so it must belong to you.
+# Exit code:   0 = all sent (or nothing to do), 1 = something was not sent, 2 = unknown option
 set -o pipefail
 VERSION="0.2.1"
 
+# --- Settings: defaults first, then the settings file replaces them ---
 CONF=${QBIT_SEND_CONF:-${XDG_CONFIG_HOME:-$HOME/.config}/qbit-send.conf}
 QBIT_URL="http://localhost:8080"
 QBIT_USER=""
@@ -25,20 +34,22 @@ QBIT_ALLOW_HTTP=""
 QBIT_URL=${QBIT_URL%/}
 SENT_DIR=${SENT_DIR:-$WATCH_DIR/sent-torrents}
 FAILED_DIR=${FAILED_DIR:-$WATCH_DIR/failed-torrents}
+# The QBIT_SEND_* names below exist so the tests can use their own folders.
 LOG=${QBIT_SEND_LOG:-${XDG_STATE_HOME:-$HOME/.local/state}/qbit-send.log}
 LOCK=${QBIT_SEND_LOCK:-${XDG_RUNTIME_DIR:-${XDG_STATE_HOME:-$HOME/.local/state}}/qbit-send.lock}
 UNIT_DIR=${QBIT_SEND_UNIT_DIR:-${XDG_CONFIG_HOME:-$HOME/.config}/systemd/user}
 DATA_DIR=${XDG_DATA_HOME:-$HOME/.local/share}
 SETTLE=${QBIT_SEND_SETTLE:-1}
 
-# server replies and file names come from outside: control characters (terminal escape codes, fake log lines) are
-# removed before anything is printed or logged (Claude audit 2026-12-09)
+# --- Output: log file, terminal, desktop pop-up ---
+# Server replies and file names come from outside: control characters (terminal escape codes, fake log lines) are
+# removed before anything is printed or logged. Proven: tests/test.sh "control characters never reach the log".
 clean() { printf '%s' "$*" | tr -d '\000-\037\177'; }
 log() { mkdir -p "$(dirname "$LOG")"; echo "$(date '+%F %T') $(clean "$*")" >> "$LOG"; }
 say() { [ -t 1 ] && clean "$*" && echo; log "$*"; }
 
 # park FILE DIR: move FILE into DIR without replacing a file of the same name there (never delete a .torrent):
-# a second "x.torrent" becomes "x (2).torrent"
+# a second "x.torrent" becomes "x (2).torrent". Proven: tests/test.sh "same name twice: both kept"
 park() {
   local f=$1 dir=$2 name base ext n=2 dest
   mkdir -p "$dir"; name=$(basename "$f"); dest="$dir/$name"
@@ -55,6 +66,7 @@ notify() {
 is_torrent() { case "${1,,}" in *.torrent) return 0 ;; *) return 1 ;; esac; }
 
 # classify REPLY HTTP_CODE CURL_EXIT -> sent | already | failed | unreachable | forbidden | timeout | unreadable
+# sent, already: move to SENT_DIR. failed: move to FAILED_DIR. All others: leave the file for the next run.
 classify() {
   local reply=$1 code=$2 rc=$3
   # 26 = curl could not read the local file: the file's problem, not qBittorrent's
@@ -78,7 +90,8 @@ trap cleanup EXIT
 # --- plain http check ---
 # Over plain http the password and the session cookie cross the network readable by anyone on the path.
 # Only matters when we log in, and not for this machine itself (localhost, 127.x, ::1).
-# Since 0.2.0 it refuses (returns 1) unless QBIT_ALLOW_HTTP=1, which turns the refusal into a warning.
+# It refuses (returns 1) unless QBIT_ALLOW_HTTP=1, which turns the refusal into a warning.
+# Proven: tests/test.sh "http + password to a remote host", "lookalike host refused", "loopback ...", "name starting with 127".
 check_https() {
   [ -n "$QBIT_USER$QBIT_PASS" ] || return 0
   local url=${QBIT_URL,,} host
@@ -96,7 +109,9 @@ check_https() {
   log "WARNING: QBIT_URL is plain http ($QBIT_URL): password and session cookie travel unencrypted; use https"
 }
 
+# --- Talking to qBittorrent ---
 # log in once if a username is set; the password goes over stdin, never on a command line
+# (proven: tests/test.sh "password via stdin only"). The session cookie is kept in a private temp file until exit.
 # Success is 200 "Ok." (qBittorrent before 5.2) or 2xx with no body (5.2 and later: 204); a bad login is
 # 200 "Fails." (before 5.2) or 401 (5.2 and later).
 login() {
@@ -113,6 +128,7 @@ login() {
 }
 
 # curl -F splits on , and ; unless the file name is quoted (quote and backslash escaped)
+# Proven: tests/test.sh "comma, semicolon, quote in name"
 form_file() {
   local q=${1//\\/\\\\}
   q=${q//\"/\\\"}
@@ -121,6 +137,7 @@ form_file() {
 
 # upload FILE -> prints "REPLY<newline>HTTP_CODE", returns curl's exit code
 upload() {
+  # stopped=false (5.x) and paused=false (4.x): start right away, whatever qBittorrent's own default is
   local cookie=() extra=(-F stopped=false -F paused=false)
   [ -n "$JAR" ] && cookie=(-b "$JAR")
   [ -n "$QBIT_CATEGORY" ] && extra+=(-F "category=$QBIT_CATEGORY")
@@ -128,6 +145,8 @@ upload() {
        "$QBIT_URL/api/v2/torrents/add"
 }
 
+# Send the named files, or everything in the watch folder. Stops at the first timeout, unreachable server or refused
+# login, because the next file would fail the same way; the files stay where they are.
 do_send() {
   local files=() f out rc reply code result sent=0 failed=0
   if [ $# -gt 0 ]; then files=("$@")
@@ -136,13 +155,15 @@ do_send() {
 
   # one run at a time: moving files out of the watch folder wakes the folder watcher again,
   # and a right-click send can overlap it; the second run waits, then finds the files gone
+  # Proven: tests/test.sh "two runs at once send each file once"
   if command -v flock >/dev/null; then
     mkdir -p "$(dirname "$LOCK")"
     exec 9>"$LOCK"
     flock -w $((QBIT_TIMEOUT + 60)) 9 || { say "another qbit-send is still running; try again later"; return 1; }
   fi
 
-  # a user:password@ part in QBIT_URL would end up in the log and on curl's command line
+  # a user:password@ part in QBIT_URL would end up in the log and on curl's command line: refused
+  # Proven: tests/test.sh "login inside QBIT_URL: refused, not logged"
   if [[ ${QBIT_URL#*://} == *@* ]] && [[ ${QBIT_URL#*://} != */*@* ]]; then
     say "QBIT_URL contains a user name or password (user@host); put them in QBIT_USER/QBIT_PASS instead. Nothing sent."
     notify "QBIT_URL contains a login, nothing sent (see $LOG)"; return 1
@@ -155,6 +176,7 @@ do_send() {
   for f in "${files[@]}"; do
     [ -f "$f" ] || continue   # also: a run that waited for the lock skips what the other run sent
     # a link could point anywhere (an unpacked archive with x.torrent -> ~/.ssh/id_ed25519): never sent
+    # Proven: tests/test.sh "a link is never sent"
     if [ -L "$f" ]; then log "skip (a link, not a file): $f"; continue; fi
     if ! is_torrent "$f"; then log "skip (not a .torrent): $f"; continue; fi
     sleep "$SETTLE"   # let the browser finish writing the file
@@ -177,7 +199,8 @@ do_send() {
         say "qBittorrent $result at $QBIT_URL (HTTP $code); left in place: $(basename "$f")"
         notify "qBittorrent is $result, $(basename "$f") was not sent (see $LOG)"; return 1 ;;
       *)
-        # invalid file, or already in qBittorrent ("Conflict"): park it so it is not retried forever
+        # qBittorrent answered, but did not accept the file: park it so it is not retried forever. Every other HTTP
+        # error answer (a 502 from a proxy, for example) lands here too.
         park "$f" "$FAILED_DIR"
         say "FAILED ($(clean "${reply:-HTTP $code}" | head -c 300)): $(basename "$f") -> $FAILED_DIR"; failed=$((failed+1)) ;;
     esac
@@ -190,9 +213,12 @@ do_send() {
   [ $failed -eq 0 ]
 }
 
-# systemd escapes nothing in PathChanged= except specifiers: double any % in the folder name
+# --- Install and uninstall (your own user only, no root) ---
+# systemd reads % in PathChanged= as the start of a placeholder: double any % in the folder name
 unit_path() { printf '%s' "${1//%/%%}"; }
 
+# Write the watcher and the right-click actions, all pointing at this script's real path, then start the watcher.
+# Running it again overwrites them, which is how a new WATCH_DIR or script location takes effect.
 do_install() {
   local self
   self=$(readlink -f "$0") || { echo "cannot find my own path" >&2; return 1; }
@@ -246,6 +272,7 @@ EOF
   [ -r "$CONF" ] || echo "Note: no $CONF yet, so the default $QBIT_URL is used (see qbit-send.conf.example)."
 }
 
+# Removes only what do_install wrote; settings, log and torrents stay.
 do_uninstall() {
   systemctl --user disable --now qbit-send.path >/dev/null 2>&1
   rm -f "$UNIT_DIR/qbit-send.path" "$UNIT_DIR/qbit-send.service" \
@@ -282,4 +309,5 @@ main() {
   esac
 }
 
+# Run only when executed, not when sourced by the tests.
 if [ "${BASH_SOURCE[0]}" = "$0" ]; then main "$@"; fi
