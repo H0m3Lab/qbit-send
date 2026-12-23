@@ -14,7 +14,7 @@
 #              run as bash, so it must belong to you.
 # Exit code:   0 = all sent (or nothing to do), 1 = something was not sent, 2 = unknown option
 set -o pipefail
-VERSION="0.2.2"
+VERSION="0.2.3"
 
 # --- Settings: defaults first, then the settings file replaces them ---
 CONF=${QBIT_SEND_CONF:-${XDG_CONFIG_HOME:-$HOME/.config}/qbit-send.conf}
@@ -55,7 +55,7 @@ park() {
   mkdir -p "$dir"; name=$(basename "$f"); dest="$dir/$name"
   base=${name%.*}; ext=${name##*.}; [ "$base" = "$name" ] && ext="" || ext=".$ext"
   while [ -e "$dest" ] || [ -L "$dest" ]; do dest="$dir/$base ($n)$ext"; n=$((n+1)); done
-  mv -n -- "$f" "$dest"
+  mv -n -- "$f" "$dest" && [ ! -e "$f" ] || { say "could not move $name to $dir: it is still at $f"; return 1; }
 }
 
 notify() {
@@ -127,9 +127,10 @@ login() {
   JAR=$(mktemp) || return 1
   local out code
   out=$(printf '%s' "$QBIT_PASS" | curl -s -m 15 -c "$JAR" -w '\n%{http_code}' --data-urlencode "username=$QBIT_USER" \
-        --data-urlencode "password@-" "$QBIT_URL/api/v2/auth/login") || return 1
+        --data-urlencode "password@-" "$QBIT_URL/api/v2/auth/login") || return 2   # 2 = no answer, so nothing about the password
   code=${out##*$'\n'}; out=${out%$'\n'*}; [ "$out" = "$code" ] && out=""
   case $code in
+    5??|404) return 2 ;;   # a proxy without qBittorrent behind it
     2??) [ "$out" = "Ok." ] || [ -z "$out" ] ;;
     *)   return 1 ;;
   esac
@@ -148,7 +149,7 @@ upload() {
   # stopped=false (5.x) and paused=false (4.x): start right away, whatever qBittorrent's own default is
   local cookie=() extra=(-F stopped=false -F paused=false)
   [ -n "$JAR" ] && cookie=(-b "$JAR")
-  [ -n "$QBIT_CATEGORY" ] && extra+=(-F "category=$QBIT_CATEGORY")
+  [ -n "$QBIT_CATEGORY" ] && extra+=(--form-string "category=$QBIT_CATEGORY")   # -F would read "@name" as a file
   curl -s -m "$QBIT_TIMEOUT" "${cookie[@]}" -w '\n%{http_code}' -F "$(form_file "$1")" "${extra[@]}" \
        "$QBIT_URL/api/v2/torrents/add"
 }
@@ -157,6 +158,7 @@ upload() {
 # login, because the next file would fail the same way; the files stay where they are.
 do_send() {
   local files=() f out rc reply code result sent=0 failed=0
+  local -A seen=()
   if [ $# -gt 0 ]; then
     # checked now, before waiting for another run: that run may send (and move) a file that does exist
     for f in "$@"; do
@@ -182,11 +184,17 @@ do_send() {
     notify "QBIT_URL contains a login, nothing sent (see $LOG)"; return 1
   fi
   check_https || { notify "qBittorrent address is plain http with a password, nothing sent: use https or QBIT_ALLOW_HTTP=1 (see $LOG)"; return 1; }
-  if ! login; then
+  login; rc=$?
+  if [ $rc -eq 2 ]; then
+    say "qBittorrent unreachable at $QBIT_URL; nothing sent, the files go with the next run"
+    notify "qBittorrent is unreachable, nothing sent (see $LOG)"; return 1
+  elif [ $rc -ne 0 ]; then
     say "qBittorrent login FAILED at $QBIT_URL (check QBIT_USER/QBIT_PASS in $CONF); nothing sent"
     notify "Login to qBittorrent failed, nothing sent (see $LOG)"; return 1
   fi
+  while [ ${#files[@]} -gt 0 ]; do
   for f in "${files[@]}"; do
+    seen["$f|$(stat -c '%i %Y %s' -- "$f" 2>/dev/null)"]=1
     [ -f "$f" ] || continue   # a run that waited for the lock skips what the other run sent
     # a link could point anywhere (an unpacked archive with x.torrent -> ~/.ssh/id_ed25519): never sent
     # Proven: tests/test.sh "a link is never sent"
@@ -198,9 +206,9 @@ do_send() {
     result=$(classify "$reply" "$code" "$rc")
     case $result in
       sent)
-        park "$f" "$SENT_DIR"; say "sent: $(basename "$f")"; sent=$((sent+1)) ;;
+        say "sent: $(basename "$f")"; sent=$((sent+1)); park "$f" "$SENT_DIR" || failed=$((failed+1)) ;;
       already)
-        park "$f" "$SENT_DIR"; say "already in qBittorrent: $(basename "$f")"; sent=$((sent+1)) ;;
+        say "already in qBittorrent: $(basename "$f")"; sent=$((sent+1)); park "$f" "$SENT_DIR" || failed=$((failed+1)) ;;
       unreadable)
         # leave it: the browser may still be writing it, or permissions need fixing
         say "could not read $(basename "$f"), left in place"; failed=$((failed+1)) ;;
@@ -218,6 +226,15 @@ do_send() {
         park "$f" "$FAILED_DIR"
         say "FAILED ($(clean "${reply:-HTTP $code}" | head -c 300)): $(basename "$f") -> $FAILED_DIR"; failed=$((failed+1)) ;;
     esac
+  done
+  # The folder watcher does not look while this runs, so a torrent saved in the meantime would wait for the next download:
+  # look again until nothing new is there. Proven: tests/test.sh "saved while another one was being sent"
+  files=()
+  if [ $# -eq 0 ]; then
+    shopt -s nullglob nocaseglob
+    for f in "$WATCH_DIR"/*.torrent; do [ -n "${seen["$f|$(stat -c '%i %Y %s' -- "$f" 2>/dev/null)"]:-}" ] || files+=("$f"); done
+    shopt -u nullglob nocaseglob
+  fi
   done
   if [ $((sent+failed)) -gt 0 ]; then
     local msg="Sent $sent torrent(s) to qBittorrent"

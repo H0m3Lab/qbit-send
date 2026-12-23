@@ -17,6 +17,7 @@ cat > "$T/bin/curl" <<'EOF'
 echo "$*" >> "$FAKE_LOG"
 if [[ "$*" == *auth/login* ]]; then
   pw=$(cat); echo "login-pw=$pw" >> "$FAKE_LOG"
+  [ "$FAKE" = login-down ] && exit 7
   # qBittorrent < 5.2: 200 "Ok." / 200 "Fails."; 5.2 and later: 204 with no body / 401
   case $FAKE in
     login-bad) body='Fails.' code=200 ;;
@@ -37,6 +38,8 @@ for a in "$@"; do
   esac
 done
 sleep "${FAKE_DELAY:-0}"
+# another download lands in the folder while this one is being sent (once)
+[ -n "${FAKE_DROP:-}" ] && [ ! -e "$FAKE_DROP.done" ] && touch "$FAKE_DROP" "$FAKE_DROP.done"
 case $FAKE in
   slow)      printf '\n000'; exit 28 ;;
   sent|login-204) printf '{"success_count":1,"failure_count":0}\n200' ;;
@@ -135,6 +138,23 @@ if command -v flock >/dev/null; then
   unset FAKE_DELAY
   check "two runs at once send each file once" '[ "$(grep -c "torrents/add" "$FAKE_LOG")" -eq 3 ] && [ -f "$T/race/sent-torrents/r3.torrent" ]'
 fi
+
+# --- 0.2.3 ---
+rm -f "$D"/*.torrent; touch "$D/first.torrent"; export FAKE_DROP="$D/second.torrent"; run sent; rc=$?; unset FAKE_DROP
+check "a torrent saved while another one was being sent goes too" '[ $rc -eq 0 ] && [ -f "$D/sent-torrents/first.torrent" ] && [ -f "$D/sent-torrents/second.torrent" ]'
+rm -f "$D/second.torrent.done"; touch "$D/k1.torrent" "$D/k2.torrent"
+FAKE=one-breaks; export FAKE; : > "$FAKE_LOG"; timeout 20 bash "$Q" >/dev/null 2>&1; rc=$?
+check "a file that stays is tried once per run, not for ever" '[ $rc -eq 1 ] && [ "$(grep -c "k1.torrent" "$FAKE_LOG")" -eq 1 ] && [ -f "$D/k1.torrent" ]'
+rm -f "$D/k1.torrent"
+printf 'QBIT_USER="u"\nQBIT_PASS="p"\nQBIT_CATEGORY="@tv;hd"\nNOTIFY="no"\n' > "$T/login.conf"
+touch "$D/off.torrent"; : > "$XDG_STATE_HOME/qbit-send.log"; export QBIT_SEND_CONF="$T/login.conf"; run login-down; rc=$?
+check "server off with a password set: unreachable, not a wrong login" '[ $rc -eq 1 ] && [ -f "$D/off.torrent" ] && grep -q "unreachable" "$XDG_STATE_HOME/qbit-send.log" && ! grep -q "login FAILED" "$XDG_STATE_HOME/qbit-send.log"'
+run login-bad; check "a wrong login still says so" 'grep -q "login FAILED" "$XDG_STATE_HOME/qbit-send.log"'
+run sent; check "the category goes out as written" 'grep -q -- "--form-string category=@tv;hd" "$FAKE_LOG"'
+printf 'SENT_DIR="%s"\nNOTIFY="no"\n' "$T/secret-file/x" > "$T/login.conf"; echo x > "$T/secret-file"
+touch "$D/stay.torrent"; run sent; rc=$?; unset QBIT_SEND_CONF
+check "sent but could not be moved: said, exit 1" '[ $rc -eq 1 ] && [ -f "$D/stay.torrent" ] && grep -q "could not move stay.torrent" "$XDG_STATE_HOME/qbit-send.log"'
+rm -f "$D/stay.torrent"
 
 # --- Claude audit 2026-12-09 ---
 echo "PRIVATE KEY" > "$T/secret"; ln -s "$T/secret" "$D/link.torrent"

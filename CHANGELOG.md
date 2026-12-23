@@ -6,6 +6,19 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+## [0.2.3] - 2026-12-22
+
+### Fixed
+- A torrent saved while another one was being sent stayed in the folder until the next download. qbit-send looks again
+  before it stops.
+- With a password set, a server that is off was reported as a wrong login. It says "unreachable" now.
+- A file that was sent but could not be moved away is reported (exit code 1) instead of counting as done.
+- A category that starts with `@` or holds `;` was not sent as written.
+
+### Docs
+- The example settings put the password in single quotes: in double quotes a `$` in it was changed without a word. Check
+  yours if your password has a `$`.
+
 ## [0.2.2] - 2026-12-22
 
 ### Fixed
@@ -97,7 +110,8 @@ All notable changes to this project are documented here. The format follows
 - Files stay in place when qBittorrent is unreachable or refuses the login.
 - Settings file `~/.config/qbit-send.conf`, log `~/.local/state/qbit-send.log`, desktop pop-ups.
 
-[Unreleased]: https://github.com/H0m3Lab/qbit-send/compare/v0.2.2...HEAD
+[Unreleased]: https://github.com/H0m3Lab/qbit-send/compare/v0.2.3...HEAD
+[0.2.3]: https://github.com/H0m3Lab/qbit-send/compare/v0.2.2...v0.2.3
 [0.2.2]: https://github.com/H0m3Lab/qbit-send/compare/v0.2.1...v0.2.2
 [0.2.1]: https://github.com/H0m3Lab/qbit-send/compare/v0.2.0...v0.2.1
 [0.2.0]: https://github.com/H0m3Lab/qbit-send/compare/v0.1.3...v0.2.0

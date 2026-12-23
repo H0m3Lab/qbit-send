@@ -7,8 +7,9 @@ QBIT_URL="https://qbit.example.com"
 
 # Web UI login. Leave empty if qBittorrent lets your network in without one
 # (Options > Web UI > "Bypass authentication for clients in whitelisted IP subnets").
-QBIT_USER=""
-QBIT_PASS=""
+# Keep the single quotes: in double quotes a $ in the password would be changed. (A ' in it: write '\'' )
+QBIT_USER=''
+QBIT_PASS=''
 
 # Folder watched by --install; your browser's download folder
 WATCH_DIR="$HOME/Downloads"
